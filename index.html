@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Short-Form Vertical Video Cleanup Guide (9:16 Moving Watermarks)</title>
+  <meta
+    name="description"
+    content="Practical technical checklist and FFmpeg commands for inspecting vertical 9:16 videos and handling corner-switching watermarks cleanly without losing quality."
+  />
+  <style>
+    :root {
+      color-scheme: light;
+      --text: #1f2328;
+      --muted: #59636e;
+      --border: #d1d9e0;
+      --bg: #ffffff;
+      --subtle: #f6f8fa;
+      --accent: #0969da;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+    h1 {
+      font-size: 2rem;
+      line-height: 1.25;
+      margin: 0 0 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    h2 {
+      font-size: 1.35rem;
+      margin: 32px 0 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    p, li { font-size: 1rem; }
+    .lead {
+      color: var(--muted);
+      font-size: 1.05rem;
+      margin-bottom: 24px;
+    }
+    pre {
+      background: var(--subtle);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: var(--subtle);
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-size: 0.9em;
+    }
+    pre code { background: none; padding: 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 0.95rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: var(--subtle); }
+    .note {
+      background: var(--subtle);
+      border-left: 4px solid var(--accent);
+      padding: 12px 16px;
+      margin: 20px 0;
+      border-radius: 0 6px 6px 0;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    footer {
+      margin-top: 40px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Short-Form Vertical Video Cleanup Guide: Handling Moving Watermarks</h1>
+    <p class="lead">
+      A concise technical checklist for creators and developers cleaning up authorized 9:16 exports
+      when the original camera file is no longer available and an overlay jumps between corners.
+    </p>
+
+    <div class="note">
+      <strong>Scope &amp; Ownership:</strong> Always edit from your unwatermarked master export when
+      possible. Only remove watermarks, logos, or handles from footage you own or have explicit
+      permission to repurpose.
+    </div>
+
+    <h2>1. Inspect the Source File Before Editing</h2>
+    <p>
+      Downloaded vertical clips are often re-encoded with variable frame rates (VFR) or heavy
+      chroma compression. Run a quick <code>ffprobe</code> check first so you know what you are
+      putting into your cleanup workflow:
+    </p>
+    <pre><code>ffprobe -v error -select_streams v:0 \
+  -show_entries stream=width,height,codec_name,r_frame_rate,avg_frame_rate \
+  -of default=noprint_wrappers=1 input.mp4</code></pre>
+    <ul>
+      <li><strong>Frame rate check:</strong> If <code>r_frame_rate</code> and <code>avg_frame_rate</code> differ significantly, transcode to constant frame rate (CFR) before heavy timeline masking to prevent motion drift.</li>
+      <li><strong>Position changes:</strong> Scrub the timeline and write down the exact timestamps where a corner overlay switches sides (common in saved TikTok clips).</li>
+      <li><strong>Background motion:</strong> Uniform regions (walls, skies, blurred backgrounds) reconstruct cleanly; fast hands, text behind text, or dense patterns are prone to flicker.</li>
+    </ul>
+
+    <h2>2. Choose the Right Removal Method</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Best For</th>
+          <th>Main Trade-off</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Top/bottom trim (FFmpeg)</strong></td>
+          <td>Static overlays strictly inside outer edge padding</td>
+          <td>Changes aspect ratio or cuts into heads/captions</td>
+        </tr>
+        <tr>
+          <td><strong>Single static box repair</strong></td>
+          <td>Corner logos or timestamps fixed in one location</td>
+          <td>Touches clean frames if applied across switching logos</td>
+        </tr>
+        <tr>
+          <td><strong>Time-range AI box repair</strong></td>
+          <td>Saved vertical clips where the watermark jumps corners</td>
+          <td>Requires setting exact start/end timestamps per position</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>3. Quick Edge Trim vs. Time-Range AI Repair</h2>
+    <p>
+      If a static mark sits strictly inside unused top and bottom margin on a <code>1080x1920</code>
+      clip and you can afford a tighter crop (110 px off top and bottom), FFmpeg handles it without
+      re-encoding the audio stream:
+    </p>
+    <pre><code>ffmpeg -i input.mp4 -vf "crop=iw:ih-220:0:110" -c:a copy cropped.mp4</code></pre>
+    <p>
+      When cropping cuts off important action or the TikTok logo alternates between top-left and
+      bottom-right corners, a single full-duration box wastes repair on clean frames. Instead, isolate
+      each corner with its own time range using a browser workflow such as
+      <a href="https://textfromvideoremover.com/tiktok-watermark-remover" target="_blank" rel="noopener">TextFromVideoRemover's browser-based TikTok watermark tool</a>.
+      Set the tightest manual box around the logo and handle text—including faint drop shadows—and
+      assign separate start and end times for each position.
+    </p>
+
+    <h2>4. Pre-Publish Quality Checklist</h2>
+    <ul>
+      <li><strong>Check cut transitions:</strong> Scrub 5–10 frames before and after every time-range switch to verify there is no leftover ghosting.</li>
+      <li><strong>Play at 1x speed:</strong> Artifacts that stay invisible on a paused frame often shimmer once the video moves.</li>
+      <li><strong>Confirm output specs:</strong> Verify resolution, orientation metadata, and audio sync match the original file before uploading to your editor or distribution channel.</li>
+      <li><strong>Keep clip limits in mind:</strong> For long compilations, trim and repair only the segments that contain visible marks instead of reprocessing clean B-roll.</li>
+    </ul>
+
+    <footer>
+      Maintained as a lightweight static documentation resource for vertical video post-production workflows.
+    </footer>
+  </main>
+</body>
+</html>
